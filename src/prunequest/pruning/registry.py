@@ -5,6 +5,8 @@ Pruning backend registry and factory.
 from typing import Dict, Type, List
 from prunequest.pruning.base import BasePruner
 from prunequest.pruning.layers import LayerPruner
+from prunequest.pruning.nm import NMPruner
+from prunequest.pruning.nm_scoring import NMConfig
 from prunequest.exceptions import PruningError
 
 
@@ -34,3 +36,8 @@ class PrunerRegistry:
     @classmethod
     def list_pruners(cls) -> List[str]:
         return sorted(list(cls._registry.keys()))
+
+    @staticmethod
+    def get_nm_pruner(engine: str = "wanda", **kwargs) -> NMPruner:
+        """Construct a mask-only engine outside the structural layer search."""
+        return NMPruner(NMConfig(engine=engine, **kwargs))
