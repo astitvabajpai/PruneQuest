@@ -102,3 +102,60 @@ and workload, with no guarantee of lower latency.
 - Avoid concurrent copies of large models on constrained devices; follow existing cleanup and device-transfer patterns.
 
 The formulas and implementation details are algorithm-specific. Use code and tests as the authoritative reference when documenting a particular scoring method.
+
+## Activation-weighted SVD
+
+For dense Qwen2, Llama and Mistral causal LMs, JIPO can run one terminal
+SVD candidate on the baseline or on the last accepted structural checkpoint.
+Use a fresh output directory for each budget. Omit both options to leave the
+existing search unchanged.
+
+```bash
+prunequest full-sweep --config configs/full_sweep.yaml --svd-ratio 0.25 --svd-only --output runs/svd
+prunequest full-sweep --config configs/full_sweep.yaml --svd-ratio 0.25 --output runs/mixed
+```
+
+The equivalent YAML keys are `pruning.svd_ratio` (fraction strictly between
+0 and 1) and `pruning.svd_only` (default false). The Python helper defaults to
+standalone mode.
+
+```python
+from prunequest.api import run_svd
+from prunequest.sweep.config import JointSweepConfig
+
+cfg = JointSweepConfig.from_yaml("configs/full_sweep.yaml")
+cfg.output_dir = "runs/svd-api"
+summary = run_svd(cfg, ratio=0.25, standalone=True)
+```
+
+The budget covers attention Q/K/V/O and MLP gate/up/down weight matrices.
+For an m by n weight, rank is floor((1 − ratio) mn / (m + n)). Rounding
+can increase savings. A rank below one is rejected. Embeddings, output
+head, biases and norms are excluded. Whole-model savings are reported
+from actual parameter counts.
+
+Calibration uses unpadded questions and collects XᵀX for one decoder block
+at a time. With LLᵀ equal to that second moment plus diagonal damping,
+the truncated SVD of WL minimizes the regularized output residual.
+A triangular solve recovers the input factor. Each block requires another
+calibration pass, and the original modules stay resident during the trial.
+Allow extra memory for both factors, float32 statistics and SVD workspace.
+
+JIPO screens loss, checks benchmark retention, then validates the export in
+a fresh process. The live model returns to the dense parent even on success.
+Resuming an accepted SVD run returns the completed summary. To reload the
+saved factors with Transformers, review the exported `modeling_svd.py` first.
+Only allow code execution for a trusted checkpoint.
+
+```python
+from transformers import AutoModelForCausalLM
+
+path = summary["best_checkpoint"]["checkpoint_path"]
+if summary["best_checkpoint"]["action_type"] == "svd":
+    model = AutoModelForCausalLM.from_pretrained(path, trust_remote_code=True)
+```
+
+Offline CPU tests cover tiny random models, including uniform MLP slicing
+and block removal before SVD. Quantized weights, MoE, nonuniform widths
+and distributed execution are outside this path. Parameter reduction
+alone does not guarantee lower latency or retained accuracy.
