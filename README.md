@@ -244,7 +244,7 @@ Every Markdown document in this repository is indexed below:
 | [docs/quickstart.md](docs/quickstart.md) | Users | Install, diagnostics, first run, custom datasets, and `lm-eval` in Studio |
 | [docs/compatibility.md](docs/compatibility.md) | Users & Contributors | Model adapter inventory, capability scopes, and hardware notes |
 | [docs/benchmarks.md](docs/benchmarks.md) | Users & Contributors | Split integrity, `lm-eval` calibration separation, and `BenchmarkSpec` |
-| [docs/pruning.md](docs/pruning.md) | Users & Contributors | Layer, FLAP, and JIPO pruning paths and correctness constraints |
+| [docs/pruning.md](docs/pruning.md) | Users & Contributors | Layer, FLAP, activation-weighted SVD, and JIPO pruning paths and correctness constraints |
 | [docs/architecture.md](docs/architecture.md) | Contributors & Agents | High-level package boundaries, persistence, and preflight estimation |
 | [docs/extending.md](docs/extending.md) | Contributors | Extension contracts for models, benchmarks, strategies, and Studio |
 | [AGENTS.md](AGENTS.md) | AI Agents | Working rules, setup commands, change constraints, and handoff checklist |

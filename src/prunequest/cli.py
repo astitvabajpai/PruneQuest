@@ -1140,6 +1140,8 @@ def full_sweep(
     device: Optional[str] = typer.Option(None, "--device", "-d", help="Inference device override"),
     output: Optional[str] = typer.Option(None, "--output", "-o", help="Output directory override"),
     flap_step: Optional[float] = typer.Option(None, "--flap-step", "-s", help="Initial FLAP step ratio override (e.g. 0.05)"),
+    svd_ratio: Optional[float] = typer.Option(None, "--svd-ratio", help="Fraction of eligible projection weights to remove after structural pruning"),
+    svd_only: bool = typer.Option(False, "--svd-only", help="Skip FLAP and Block and run just the SVD trial"),
     resume: bool = typer.Option(True, "--resume/--no-resume", help="Resume from latest accepted checkpoint if available"),
 ):
     """Execute complete Full Sweep / Full Pass combining FLAP-based and Block-based pruning via JIPO."""
@@ -1147,6 +1149,14 @@ def full_sweep(
     from prunequest.sweep.optimizer import JointIncrementalOptimizer
 
     cfg = JointSweepConfig.from_yaml(config)
+    if svd_ratio is not None:
+        if not 0 < svd_ratio < 1:
+            raise typer.BadParameter("--svd-ratio must be between zero and one")
+        cfg.pruning.svd_ratio = svd_ratio
+    if svd_only:
+        cfg.pruning.svd_only = True
+    if cfg.pruning.svd_only and cfg.pruning.svd_ratio is None:
+        raise typer.BadParameter("--svd-only requires an SVD ratio")
     # Apply explicit CLI overrides
     if model is not None:
         cfg.model.model_id = model

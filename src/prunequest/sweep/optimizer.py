@@ -584,6 +584,59 @@ class JointIncrementalOptimizer:
 
         return candidates
 
+    def _run_svd_trial(self, iteration: int, parent_id: str):
+        """Evaluate a terminal candidate without exposing factors to dense-only passes."""
+        from prunequest.pruning.svd import svd_trial
+
+        started = time.time()
+        device = self.config.model.device
+        length = self.config.calibration.max_length
+        trial_id = f"iter_{iteration}_svd"
+        batches = (
+            self.tokenizer(sample.question, return_tensors="pt", truncation=True, max_length=length).to(device)
+            for sample in self.calibration_samples
+        )
+        with svd_trial(self.model, batches, self.config.pruning.svd_ratio) as result:
+            check_cancelled(self.cancel_check)
+            loss = ProxyScreeningEvaluator.evaluate_loss(
+                self.model, self.tokenizer, self.screening_samples, device=device, max_length=length,
+            ).loss
+            accuracy = retention = 0.0
+            checkpoint = ""
+            if loss is None or not math.isfinite(loss) or loss > self._get_screening_loss_threshold():
+                self.tracker.record_screening_rejection_savings()
+                status, reason = "rejected_screen", "Invalid or excessive SVD screening loss"
+            else:
+                check_cancelled(self.cancel_check)
+                accuracy = self._evaluate_benchmark().accuracy
+                self.tracker.record_full_evaluation()
+                retention = accuracy / self.baseline_accuracy if self.baseline_accuracy > 0 else 0.0
+                if not math.isfinite(retention) or retention < self.config.pruning.retention:
+                    status, reason = "rejected_retention", "SVD missed accuracy retention"
+                else:
+                    path = CheckpointExporter.export_model(
+                        self.model, self.tokenizer, self.run_dir, trial_id,
+                        metadata={"parent_id": parent_id, "svd_ratio": self.config.pruning.svd_ratio},
+                    )
+                    ok, message = CheckpointValidator.validate(path)
+                    if ok:
+                        checkpoint = path
+                        status, reason = "accepted", ""
+                    else:
+                        status, reason = "rejected_reload", message
+            self.tracker.log_trial({
+                "trial_id": trial_id, "iteration": iteration, "action_type": "svd",
+                "parent_id": parent_id, "params_before": result.params_before,
+                "params_after": result.params_after, "params_removed": result.params_removed,
+                "param_retention_pct": 100.0 * result.params_after / self.baseline_params,
+                "screening_loss": loss if loss is not None and math.isfinite(loss) else None,
+                "accuracy": accuracy if math.isfinite(accuracy) else None,
+                "accuracy_retention_pct": 100.0 * retention if math.isfinite(retention) else None,
+                "status": status, "checkpoint_path": checkpoint, "rejection_reason": reason,
+                "elapsed_time_sec": time.time() - started,
+            })
+            console.print(f"SVD {trial_id}: {status} {reason}")
+
     def optimize(self, max_iterations: Optional[int] = None, resume: bool = True) -> Dict[str, Any]:
         """
         Executes the Joint Incremental Pruning Optimization search.
@@ -633,8 +686,16 @@ class JointIncrementalOptimizer:
         if self.baseline_loss is None or not math.isfinite(self.baseline_loss):
             raise ValueError("Baseline screening loss must be finite")
 
+        ratio = getattr(self.config.pruning, "svd_ratio", None)
+        svd_only = getattr(self.config.pruning, "svd_only", False)
+        if svd_only and ratio is None:
+            raise ValueError("svd_only requires svd_ratio")
         if resume:
             latest = self.tracker.get_latest_accepted()
+            if latest and latest.get("action_type") == "svd":
+                return self._summary("terminal_svd_checkpoint", start_time)
+            if latest and svd_only:
+                raise ValueError("Use a fresh output directory for standalone SVD")
             if latest and latest.get("checkpoint_path") and latest.get("checkpoint_path") != "unpruned_baseline":
                 ckpt_path = latest["checkpoint_path"]
                 iteration = latest["iteration"]
@@ -711,7 +772,7 @@ class JointIncrementalOptimizer:
             # Avoid replaying logged trial IDs, including runs with no accepted prune.
             iteration = max([iteration, *(r.get("iteration") or 0 for r in self.tracker.records)])
 
-        while iteration < iters_limit:
+        while not svd_only and iteration < iters_limit:
             check_cancelled(self.cancel_check)
             iteration += 1
 
@@ -1425,6 +1486,17 @@ class JointIncrementalOptimizer:
                         console.print("[yellow]Reached minimum FLAP ratio and block pruning exhausted. Stopping search.[/yellow]")
                         break
 
+        if ratio is not None:
+            budget = self.config.pruning.time_budget_sec
+            if budget and time.time() - start_time > budget:
+                stopping_reason = "time_budget_exhausted"
+            else:
+                check_cancelled(self.cancel_check)
+                self._run_svd_trial(iteration + 1, parent_id)
+                stopping_reason = "svd_trial_completed"
+        return self._summary(stopping_reason, start_time)
+
+    def _summary(self, stopping_reason, start_time):
         # Select best Pareto checkpoint
         best_ckpt = self.tracker.get_best_pareto_checkpoint()
         summary = {
@@ -1442,7 +1514,7 @@ class JointIncrementalOptimizer:
         }
 
         # Subprocess validation of best checkpoint if exists
-        if best_ckpt and best_ckpt.get("checkpoint_path"):
+        if best_ckpt and best_ckpt.get("checkpoint_path") and best_ckpt["checkpoint_path"] != "unpruned_baseline":
             val_ok, val_msg = CheckpointValidator.validate(best_ckpt["checkpoint_path"])
             summary["best_checkpoint_reload_verified"] = val_ok
             summary["reload_message"] = val_msg

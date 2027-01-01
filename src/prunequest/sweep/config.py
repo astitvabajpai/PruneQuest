@@ -14,6 +14,8 @@ from prunequest.flap.config import ModelConfig, CalibrationConfig, FLAPMetricCon
 class JointPruningConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    svd_ratio: Optional[float] = Field(default=None, gt=0, lt=1, description="Fraction of projection weights to remove in a final SVD trial")
+    svd_only: bool = False
     initial_flap_ratio: float = Field(default=0.05, gt=0.0, le=1.0, description="Initial channel pruning step ratio per iteration")
     minimum_flap_ratio: float = Field(default=0.002, gt=0.0, le=1.0, description="Minimum channel pruning step ratio before terminating FLAP")
     maximum_total_flap_ratio: float = Field(default=0.25, gt=0.0, le=1.0, description="Maximum cumulative MLP width pruning ratio")

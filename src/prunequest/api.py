@@ -264,3 +264,18 @@ class PruneQuest:
             run_dir=self.config.output_dir,
             report_path=report_path,
         )
+
+
+def run_svd(config, *, ratio: float, standalone: bool = True, resume: bool = False) -> dict:
+    """Run a JointSweepConfig with activation-weighted SVD on its final dense parent."""
+    from prunequest.sweep.optimizer import JointIncrementalOptimizer
+
+    if not 0 < ratio < 1:
+        raise ValueError("SVD ratio must be between zero and one")
+    cfg = config.model_copy(deep=True)
+    cfg.pruning.svd_ratio = ratio
+    cfg.pruning.svd_only = standalone
+    optimizer = JointIncrementalOptimizer(cfg)
+    optimizer.initialize()
+    optimizer.run_baseline()
+    return optimizer.optimize(resume=resume)

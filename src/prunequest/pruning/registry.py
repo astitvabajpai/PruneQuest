@@ -7,6 +7,7 @@ from prunequest.pruning.base import BasePruner
 from prunequest.pruning.layers import LayerPruner
 from prunequest.pruning.nm import NMPruner
 from prunequest.pruning.nm_scoring import NMConfig
+from prunequest.pruning.svd import SVDPruner
 from prunequest.exceptions import PruningError
 
 
@@ -18,6 +19,7 @@ class PrunerRegistry:
     _registry: Dict[str, Type[BasePruner]] = {
         "layer": LayerPruner,
         "block_influence": LayerPruner,
+        "svd": SVDPruner,
     }
 
     @classmethod

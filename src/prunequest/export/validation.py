@@ -43,12 +43,22 @@ try:
     tokenizer = AutoTokenizer.from_pretrained(path)
 
     # 3. Model Weight Deserialization
-    model = AutoModelForCausalLM.from_pretrained(
+    # Use the installed implementation for validation, never execute checkpoint code.
+    loader = AutoModelForCausalLM
+    if getattr(config, "prunequest_svd", None):
+        from prunequest.pruning.modeling_svd import model_class
+        loader = model_class(config.model_type)
+    model = loader.from_pretrained(
         path,
         torch_dtype=torch.bfloat16,
         device_map=dev,
         low_cpu_mem_usage=True,
+        output_loading_info=loader is not AutoModelForCausalLM,
     )
+    if loader is not AutoModelForCausalLM:
+        model, info = model
+        if any(info.get(key) for key in ("missing_keys", "unexpected_keys", "mismatched_keys")):
+            raise ValueError(f"Invalid factorized checkpoint: {{info}}")
     model.eval()
 
     # 4. Check for Finite Weights (No NaN or Inf)
