@@ -9,6 +9,7 @@ import os
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer, PreTrainedModel, PreTrainedTokenizer
 from prunequest.models.base import BaseModelAdapter, ModelMetadata
+from prunequest.models.structure import sync_sliding_attention
 from prunequest.reporting.metrics import clean_gpu_memory
 from prunequest.exceptions import ModelAdapterError
 
@@ -132,6 +133,7 @@ class DecoderStackAdapter(BaseModelAdapter):
             if hasattr(layer, "self_attn") and hasattr(layer.self_attn, "layer_idx"):
                 layer.self_attn.layer_idx = idx
 
+        sync_sliding_attention(self.model, layers)
         params_after = sum(p.numel() for p in self.model.parameters())
         return params_before, params_after
 
@@ -161,7 +163,15 @@ class DecoderStackAdapter(BaseModelAdapter):
             raise ModelAdapterError("Model is not loaded.")
 
         os.makedirs(output_dir, exist_ok=True)
-        self.model.save_pretrained(output_dir, safe_serialization=True)
+        # HF saving annotates the live config; keep rollback state unchanged.
+        serialization_config = {
+            key: value for key, value in self.model.config.__dict__.items()
+            if key in ("architectures", "torch_dtype", "dtype", "_attn_implementation_autoset")
+        }
+        try:
+            self.model.save_pretrained(output_dir, safe_serialization=True)
+        finally:
+            self.model.config.__dict__.update(serialization_config)
         if self.tokenizer is not None:
             self.tokenizer.save_pretrained(output_dir)
         return output_dir
